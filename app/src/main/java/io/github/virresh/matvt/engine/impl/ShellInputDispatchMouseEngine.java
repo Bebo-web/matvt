@@ -39,6 +39,16 @@ public class ShellInputDispatchMouseEngine extends BaseEngine {
     }
 
     @Override
+    protected void onDragStart(PointF point) {
+        if (mService == null) return;
+        // BaseEngine calls this only after OK has remained pressed for 500 ms.
+        // A zero-distance root input swipe generates a real DOWN, hold, then UP,
+        // allowing Android to deliver the target's long-press/context action.
+        PointF screenPoint = mPointerControl.getPointerScreenLocation();
+        dispatchRootShellSwipe(screenPoint, screenPoint, 650);
+    }
+
+    @Override
     protected int click(KeyEvent ke) {
         if (mService != null) dispatchConfiguredClick();
         return 0;

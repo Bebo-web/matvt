@@ -212,21 +212,20 @@ public abstract class BaseEngine implements MouseEmulationEngine {
     }
 
     private void dispatchRootShellCommand(String command, String threadName) {
-        Thread shellCommandThread = new Thread(() -> {
-            synchronized (rootShellLock) {
-                try {
-                    ensureRootShellLocked();
-                    rootShellInput.write(command);
-                    rootShellInput.newLine();
-                    rootShellInput.flush();
-                    Log.d(LOG_TAG, "Queued root shell command: " + command);
-                } catch (IOException exception) {
-                    Log.e(LOG_TAG, "Persistent root shell command failed; resetting session", exception);
-                    closeRootShellLocked();
-                }
+        // Write directly to the already-authenticated persistent shell. Creating a
+        // fresh Java thread for every key-up added avoidable scheduling latency.
+        synchronized (rootShellLock) {
+            try {
+                ensureRootShellLocked();
+                rootShellInput.write(command);
+                rootShellInput.newLine();
+                rootShellInput.flush();
+                Log.d(LOG_TAG, "Dispatched root shell command: " + command);
+            } catch (IOException exception) {
+                Log.e(LOG_TAG, "Persistent root shell command failed; resetting session", exception);
+                closeRootShellLocked();
             }
-        }, threadName);
-        shellCommandThread.start();
+        }
     }
 
     private void ensureRootShellLocked() throws IOException {
@@ -323,6 +322,18 @@ public abstract class BaseEngine implements MouseEmulationEngine {
         mPointerControl.reset();
         timerHandler = new Handler();
         operatingMode = OperatingMode.DPAD;
+        // Warm up the persistent root session before the first user click.
+        Thread rootShellWarmup = new Thread(() -> {
+            synchronized (rootShellLock) {
+                try {
+                    ensureRootShellLocked();
+                } catch (IOException exception) {
+                    Log.e(LOG_TAG, "Unable to prewarm persistent root shell", exception);
+                }
+            }
+        }, "MATVT-RootShell-Warmup");
+        rootShellWarmup.setDaemon(true);
+        rootShellWarmup.start();
     }
 
     @Override
