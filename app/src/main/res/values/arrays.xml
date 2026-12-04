@@ -10,5 +10,6 @@
         <item>accessibility</item>
         <item>shell</item>
         <item>combined</item>
+        <item>uinput</item>
     </string-array>
 </resources>
