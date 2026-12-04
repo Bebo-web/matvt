@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 
 import io.github.virresh.matvt.helper.AppPreferences;
+import io.github.virresh.matvt.helper.UinputTouchController;
 import io.github.virresh.matvt.view.MouseCursorView;
 import io.github.virresh.matvt.view.OverlayView;
 
@@ -70,6 +71,8 @@ public abstract class BaseEngine implements MouseEmulationEngine {
     private Point DPAD_Center_Init_Point = new Point();
     private CountDownTimer confirmLongPressTimer;
     private boolean dragStarted = false;
+    private boolean uinputTouchDown = false;
+    private UinputTouchController uinputController;
 
     // One authenticated root shell is reused for all Shell-method taps.
     // This avoids spawning a new su process (and Magisk authorization check)
@@ -151,7 +154,10 @@ public abstract class BaseEngine implements MouseEmulationEngine {
         String method = appPreferences.getClickMethod();
         Log.i(LOG_TAG, "Selected click method: " + method + " at " + screenPoint.x + "," + screenPoint.y);
 
-        if ("original".equals(method)) {
+        if ("uinput".equals(method)) {
+            try { getUinputController().tap(Math.round(screenPoint.x), Math.round(screenPoint.y)); }
+            catch (IOException exception) { Log.e(LOG_TAG, "UINPUT tap failed", exception); }
+        } else if ("original".equals(method)) {
             dispatchClickGesture(originalPoint, false);
         } else if ("modified".equals(method)) {
             dispatchClickGesture(screenPoint, true);
@@ -322,18 +328,6 @@ public abstract class BaseEngine implements MouseEmulationEngine {
         mPointerControl.reset();
         timerHandler = new Handler();
         operatingMode = OperatingMode.DPAD;
-        // Warm up the persistent root session before the first user click.
-        Thread rootShellWarmup = new Thread(() -> {
-            synchronized (rootShellLock) {
-                try {
-                    ensureRootShellLocked();
-                } catch (IOException exception) {
-                    Log.e(LOG_TAG, "Unable to prewarm persistent root shell", exception);
-                }
-            }
-        }, "MATVT-RootShell-Warmup");
-        rootShellWarmup.setDaemon(true);
-        rootShellWarmup.start();
     }
 
     @Override
@@ -362,7 +356,20 @@ public abstract class BaseEngine implements MouseEmulationEngine {
         synchronized (rootShellLock) {
             closeRootShellLocked();
         }
+        if (uinputController != null) {
+            uinputController.close();
+            uinputController = null;
+        }
+        uinputTouchDown = false;
         this.mService = null;
+    }
+
+    private UinputTouchController getUinputController() throws IOException {
+        if (uinputController == null) {
+            if (mService == null) throw new IOException("Accessibility service is not connected");
+            uinputController = new UinputTouchController(mService);
+        }
+        return uinputController;
     }
 
     protected boolean handleBossKey(KeyEvent keyEvent) {
@@ -438,8 +445,19 @@ public abstract class BaseEngine implements MouseEmulationEngine {
                     @Override public void onTick(long millisUntilFinished) {}
                     @Override public void onFinish() {
                         if (DPAD_SELECT_PRESSED && operatingMode == OperatingMode.MOUSE) {
-                            dragStarted = true;
-                            onDragStart(mPointerControl.getPointerLocation());
+                            if ("uinput".equals(appPreferences.getClickMethod())) {
+                                PointF screen = mPointerControl.getPointerScreenLocation();
+                                try {
+                                    getUinputController().down(Math.round(screen.x), Math.round(screen.y));
+                                    uinputTouchDown = true;
+                                    Log.i(LOG_TAG, "UINPUT touch DOWN sent");
+                                } catch (IOException exception) {
+                                    Log.e(LOG_TAG, "UINPUT touch DOWN failed", exception);
+                                }
+                            } else {
+                                dragStarted = true;
+                                onDragStart(mPointerControl.getPointerLocation());
+                            }
                         }
                     }
                 }.start();
@@ -455,7 +473,15 @@ public abstract class BaseEngine implements MouseEmulationEngine {
                 if (confirmLongPressTimer != null) confirmLongPressTimer.cancel();
                 detachPreviousTimer();
                 Point pInt = new Point((int) mPointerControl.getPointerLocation().x, (int) mPointerControl.getPointerLocation().y);
-                if (dragStarted) {
+                if (uinputTouchDown) {
+                    try {
+                        getUinputController().up();
+                        Log.i(LOG_TAG, "UINPUT touch UP sent");
+                    } catch (IOException exception) {
+                        Log.e(LOG_TAG, "UINPUT touch UP failed", exception);
+                    }
+                    uinputTouchDown = false;
+                } else if (dragStarted) {
                     onDragEnd(mPointerControl.getPointerLocation());
                     dragStarted = false;
                 } else if (DPAD_Center_Init_Point.equals(pInt)) {
